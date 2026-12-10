@@ -8,6 +8,10 @@ public class Nominee {
     private String dateOfBirth;       // yyyy-MM-dd
     private double sharePercentage;   // 0 to 100
 
+    // Default constructor for JDBC object mapping
+    public Nominee() {
+    }
+
     // Constructor
     public Nominee(String name, String relationship, String dateOfBirth, double sharePercentage) {
         this.name            = name;

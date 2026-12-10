@@ -23,6 +23,10 @@ public class CapitalGain {
     private int          holdingDays;     // How long units were held
     private String       computedDate;    // yyyy-MM-dd
 
+    // Default constructor for JDBC object mapping
+    public CapitalGain() {
+    }
+
     // Constructor
     public CapitalGain(String gainId, String investorId, String fundId, String redemptionId,
                        double buyNAV, double sellNAV, double units,
@@ -101,6 +105,24 @@ public class CapitalGain {
     public double      getTaxAmount()    { return taxAmount;    }
     public int         getHoldingDays()  { return holdingDays;  }
     public String      getComputedDate() { return computedDate; }
+
+    // Setters
+    public void setGainId(String gainId)             { this.gainId       = gainId;       }
+    public void setInvestorId(String investorId)     { this.investorId   = investorId;   }
+    public void setFundId(String fundId)             { this.fundId       = fundId;       }
+    public void setRedemptionId(String redemptionId) { this.redemptionId = redemptionId; }
+    public void setBuyNAV(double buyNAV)             { this.buyNAV       = buyNAV;       }
+    public void setSellNAV(double sellNAV)           { this.sellNAV      = sellNAV;      }
+    public void setUnits(double units)               { this.units        = units;        }
+    public void setCostBasis(double costBasis)       { this.costBasis    = costBasis;    }
+    public void setSaleValue(double saleValue)       { this.saleValue    = saleValue;    }
+    public void setGainAmount(double gainAmount)     { this.gainAmount   = gainAmount;   }
+    public void setGainType(GainType gainType)       { this.gainType     = gainType;     }
+    public void setTaxCategory(TaxCategory taxCat)   { this.taxCategory  = taxCat;       }
+    public void setTaxRate(double taxRate)           { this.taxRate      = taxRate;      }
+    public void setTaxAmount(double taxAmount)       { this.taxAmount    = taxAmount;    }
+    public void setHoldingDays(int holdingDays)      { this.holdingDays  = holdingDays;  }
+    public void setComputedDate(String computedDate) { this.computedDate = computedDate; }
 
     @Override
     public String toString() {

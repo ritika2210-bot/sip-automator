@@ -8,6 +8,10 @@ public class FundManager {
     private int    experienceYears;
     private String qualification;    // e.g. "MBA Finance", "CFA"
 
+    // Default constructor for JDBC object mapping
+    public FundManager() {
+    }
+
     // Constructor
     public FundManager(String managerId, String name, int experienceYears, String qualification) {
         this.managerId       = managerId;

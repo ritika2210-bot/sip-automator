@@ -17,6 +17,11 @@ public class Fund {
     private boolean     isActive;
     private FundManager fundManager;    // Who manages this fund
 
+    // Default constructor for JDBC object mapping
+    public Fund() {
+        this.isActive = true;
+    }
+
     // Constructor
     public Fund(String fundId, String fundName, String fundHouse,
                 FundType fundType, RiskLevel riskLevel,

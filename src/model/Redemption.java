@@ -15,6 +15,11 @@ public class Redemption {
     private boolean isProcessed;
     private String  remarks;
 
+    // Default constructor for JDBC object mapping
+    public Redemption() {
+        this.remarks = "";
+    }
+
     // Constructor — redeem by units
     public Redemption(String redemptionId, String investorId, String fundId,
                       double units, String redemptionDate) {
@@ -68,7 +73,13 @@ public class Redemption {
     public String  getRemarks()         { return remarks;         }
 
     // Setters
-    public void setNavAtRedemption(double nav)    { this.navAtRedemption = nav;    }
+    public void setRedemptionId(String redemptionId)     { this.redemptionId    = redemptionId;   }
+    public void setInvestorId(String investorId)         { this.investorId      = investorId;     }
+    public void setFundId(String fundId)                 { this.fundId          = fundId;         }
+    public void setUnits(double units)                   { this.units           = units;          }
+    public void setAmount(double amount)                 { this.amount          = amount;         }
+    public void setRedemptionDate(String redemptionDate) { this.redemptionDate  = redemptionDate; }
+    public void setNavAtRedemption(double nav)           { this.navAtRedemption = nav;            }
     public void setRedeemedUnits(double units)    { this.redeemedUnits   = units;  }
     public void setRedeemedAmount(double amount)  { this.redeemedAmount  = amount; }
     public void setProcessed(boolean processed)   { this.isProcessed     = processed; }

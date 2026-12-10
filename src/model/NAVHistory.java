@@ -8,6 +8,10 @@ public class NAVHistory {
     private String date;     // yyyy-MM-dd
     private double nav;      // NAV on that date
 
+    // Default constructor for JDBC object mapping
+    public NAVHistory() {
+    }
+
     // Constructor
     public NAVHistory(String navId, String fundId, String date, double nav) {
         this.navId  = navId;

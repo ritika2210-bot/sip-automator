@@ -12,6 +12,10 @@ public class RiskProfile {
     private int       riskScore;        // Score out of 100
     private String    assessmentDate;   // When this was assessed
 
+    // Default constructor for JDBC object mapping
+    public RiskProfile() {
+    }
+
     // Constructor
     public RiskProfile(String profileId, RiskLevel riskLevel,
                        int equityPercent, int debtPercent,

@@ -9,6 +9,11 @@ public class Address {
     private String pincode;
     private String country;
 
+    // Default constructor for JDBC object mapping
+    public Address() {
+        this.country = "India";
+    }
+
     // Constructor
     public Address(String street, String city, String state, String pincode) {
         this.street  = street;

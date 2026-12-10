@@ -18,6 +18,11 @@ public class SIP {
     private double     totalInvested;    // Cumulative ₹ invested so far
     private double     totalUnits;       // Cumulative units accumulated so far
 
+    // Default constructor for JDBC object mapping
+    public SIP() {
+        this.status = SIPStatus.ACTIVE;
+    }
+
     // Constructor
     public SIP(String sipId, String investorId, String fundId,
                double monthlyAmount, int sipDay,

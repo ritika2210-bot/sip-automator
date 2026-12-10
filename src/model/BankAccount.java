@@ -9,6 +9,10 @@ public class BankAccount {
     private String  accountType;  // "Savings" or "Current"
     private boolean isVerified;
 
+    // Default constructor for JDBC object mapping
+    public BankAccount() {
+    }
+
     // Constructor
     public BankAccount(String accountNumber, String bankName, String ifscCode, String accountType) {
         this.accountNumber = accountNumber;

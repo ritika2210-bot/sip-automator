@@ -1,64 +1,56 @@
 package service;
 
-import data.DataStore;
+import db.DatabaseService;
 import enums.TaxCategory;
 import enums.TransactionType;
-import model.*;
+import model.CapitalGain;
+import model.Fund;
+import model.Redemption;
+import model.Transaction;
 
 import java.util.List;
 
 /**
- * RedemptionService — process fund redemptions and generate CapitalGain records.
+ * RedemptionService — process fund redemptions and CapitalGain records via MySQL.
  */
 public class RedemptionService {
 
-    private DataStore          ds;
+    private DatabaseService    db;
     private TransactionService txnService;
 
-    public RedemptionService(DataStore ds, TransactionService txnService) {
-        this.ds         = ds;
+    public RedemptionService(DatabaseService db, TransactionService txnService) {
+        this.db         = db;
         this.txnService = txnService;
     }
 
-    // ── Redeem by units ──────────────────────────────────────────────
     public Redemption redeemByUnits(String investorId, String fundId,
                                     double units, String date) {
         return processRedemption(investorId, fundId, units, 0, date);
     }
 
-    // ── Redeem by amount ─────────────────────────────────────────────
     public Redemption redeemByAmount(String investorId, String fundId,
                                      double amount, String date) {
         return processRedemption(investorId, fundId, 0, amount, date);
     }
 
-    // ── Core redemption logic ────────────────────────────────────────
     private Redemption processRedemption(String investorId, String fundId,
                                          double units, double amount, String date) {
-        // Validate investor and fund
-        if (ds.findInvestorById(investorId) == null)
+        if (db.getInvestorById(investorId) == null)
             throw new IllegalArgumentException("Investor not found: " + investorId);
-        Fund fund = ds.findFundById(fundId);
+        Fund fund = db.getFundById(fundId);
         if (fund == null)
             throw new IllegalArgumentException("Fund not found: " + fundId);
 
-        double nav        = fund.getCurrentNAV();
-        double unitsHeld  = txnService.getTotalUnitsHeld(investorId, fundId);
-        double unitsToSell;
-
-        if (units > 0) {
-            unitsToSell = units;
-        } else {
-            unitsToSell = amount / nav;
-        }
+        double nav       = fund.getCurrentNAV();
+        double unitsHeld = txnService.getTotalUnitsHeld(investorId, fundId);
+        double unitsToSell = units > 0 ? units : (amount / nav);
 
         if (unitsToSell > unitsHeld)
             throw new IllegalStateException("Insufficient units. Held: " +
                     String.format("%.4f", unitsHeld) + ", Requested: " +
                     String.format("%.4f", unitsToSell));
 
-        // Create and process redemption
-        String redemptionId = ds.nextRedemptionId();
+        String redemptionId = db.nextRedemptionId();
         Redemption redemption;
         if (units > 0) {
             redemption = new Redemption(redemptionId, investorId, fundId, units, date);
@@ -66,51 +58,43 @@ public class RedemptionService {
             redemption = new Redemption(redemptionId, investorId, fundId, date, amount);
         }
         redemption.process(nav);
-        ds.addRedemption(redemption);
+        db.insertRedemption(redemption);
 
-        // Record SELL transaction
         txnService.recordTransaction(investorId, fundId, null,
                 TransactionType.SELL, redemption.getRedeemedAmount(), nav, date);
 
-        // Compute capital gain
         computeCapitalGain(investorId, fundId, redemption, date);
 
-        System.out.println("✅ Redemption processed: " + redemption);
+        System.out.println("Redemption processed: " + redemption);
         return redemption;
     }
 
-    // ── Compute capital gain for a redemption ────────────────────────
     private void computeCapitalGain(String investorId, String fundId,
                                     Redemption redemption, String date) {
-        // Get earliest BUY transactions to estimate cost basis
         List<Transaction> buys = txnService.getBuyTransactions(investorId, fundId);
         if (buys.isEmpty()) return;
 
-        // Weighted average buy NAV
         double totalAmount = buys.stream().mapToDouble(Transaction::getAmount).sum();
         double totalUnits  = buys.stream().mapToDouble(Transaction::getUnits).sum();
         double avgBuyNAV   = totalUnits > 0 ? totalAmount / totalUnits : 0;
 
-        // Holding period in days (simplified: earliest buy to today)
         String firstBuyDate = buys.get(0).getTransactionDate();
-        int holdingDays = computeDaysDiff(firstBuyDate, date);
+        int holdingDays     = computeDaysDiff(firstBuyDate, date);
 
-        // Determine tax category
-        Fund fund = ds.findFundById(fundId);
+        Fund fund = db.getFundById(fundId);
         TaxCategory taxCat = determineTaxCategory(fund, holdingDays);
 
-        String gainId = ds.nextGainId();
+        String gainId = db.nextGainId();
         CapitalGain gain = new CapitalGain(gainId, investorId, fundId,
                 redemption.getRedemptionId(),
                 avgBuyNAV, redemption.getNavAtRedemption(),
                 redemption.getRedeemedUnits(),
                 holdingDays, taxCat, date);
 
-        ds.addCapitalGain(gain);
-        System.out.println("💰 Capital Gain computed: " + gain);
+        db.insertCapitalGain(gain);
+        System.out.println("Capital Gain computed: " + gain);
     }
 
-    // ── Determine tax category ───────────────────────────────────────
     private TaxCategory determineTaxCategory(Fund fund, int holdingDays) {
         boolean isEquity = fund.getFundType().name().equals("EQUITY") ||
                            fund.getFundType().name().equals("HYBRID");
@@ -121,7 +105,6 @@ public class RedemptionService {
         }
     }
 
-    // ── Naive date diff (yyyy-MM-dd strings) ─────────────────────────
     private int computeDaysDiff(String from, String to) {
         try {
             String[] f = from.split("-");
@@ -134,10 +117,15 @@ public class RedemptionService {
         }
     }
 
-    // ── Get all redemptions by investor ──────────────────────────────
     public List<Redemption> getRedemptionsByInvestor(String investorId) {
-        return ds.getRedemptions().stream()
-                 .filter(r -> r.getInvestorId().equals(investorId))
-                 .toList();
+        return db.getRedemptionsByInvestor(investorId);
+    }
+
+    public void deleteRedemption(String redemptionId) {
+        if (db.deleteRedemption(redemptionId)) {
+            System.out.println("Redemption deleted from MySQL: " + redemptionId);
+        } else {
+            System.out.println("Redemption not found: " + redemptionId);
+        }
     }
 }

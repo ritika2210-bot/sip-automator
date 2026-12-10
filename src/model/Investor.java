@@ -14,6 +14,11 @@ public class Investor {
     private boolean     isActive;
     private String      registrationDate;  // yyyy-MM-dd
 
+    // Default constructor for JDBC object mapping
+    public Investor() {
+        this.isActive = true;
+    }
+
     // Constructor
     public Investor(String investorId, String name, String email, String phone,
                     Address address, BankAccount bankAccount, Nominee nominee,

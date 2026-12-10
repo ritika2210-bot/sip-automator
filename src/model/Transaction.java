@@ -16,6 +16,11 @@ public class Transaction {
     private String          transactionDate; // yyyy-MM-dd
     private String          remarks;
 
+    // Default constructor for JDBC object mapping
+    public Transaction() {
+        this.remarks = "";
+    }
+
     // Constructor
     public Transaction(String transactionId, String investorId, String fundId,
                        String sipId, TransactionType type,
