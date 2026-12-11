@@ -6,12 +6,17 @@ import model.*;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * DatabaseService — simple JDBC layer for all SELECT (executeQuery)
+ * DatabaseService — thread-safe JDBC layer for all SELECT (executeQuery)
  * and INSERT / UPDATE / DELETE (executeUpdate) operations on MySQL.
  */
 public class DatabaseService {
+
+    private final Map<String, Integer> lastIssuedIds = new ConcurrentHashMap<>();
+    private final Object idLock = new Object();
 
     // ══════════════════════════════════════════════════════════════════
     //  INVESTORS (SELECT, INSERT, UPDATE, DELETE)
@@ -77,58 +82,65 @@ public class DatabaseService {
         String nomSql  = "INSERT INTO nominees (investor_id, name, relationship, date_of_birth, share_percentage) VALUES (?,?,?,?,?)";
 
         try (Connection conn = DBConnection.getConnection()) {
-            try (PreparedStatement ps = conn.prepareStatement(invSql)) {
-                ps.setString(1, inv.getInvestorId());
-                ps.setString(2, inv.getName());
-                ps.setString(3, inv.getEmail());
-                ps.setString(4, inv.getPhone());
-                ps.setBoolean(5, inv.isActive());
-                ps.setString(6, inv.getRegistrationDate());
-                ps.executeUpdate();
-            }
-
-            if (inv.getAddress() != null) {
-                Address a = inv.getAddress();
-                try (PreparedStatement ps = conn.prepareStatement(addrSql)) {
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement ps = conn.prepareStatement(invSql)) {
                     ps.setString(1, inv.getInvestorId());
-                    ps.setString(2, a.getStreet());
-                    ps.setString(3, a.getCity());
-                    ps.setString(4, a.getState());
-                    ps.setString(5, a.getPincode());
-                    ps.setString(6, a.getCountry() != null ? a.getCountry() : "India");
+                    ps.setString(2, inv.getName());
+                    ps.setString(3, inv.getEmail());
+                    ps.setString(4, inv.getPhone());
+                    ps.setBoolean(5, inv.isActive());
+                    ps.setString(6, inv.getRegistrationDate());
                     ps.executeUpdate();
                 }
-            }
 
-            if (inv.getBankAccount() != null) {
-                BankAccount b = inv.getBankAccount();
-                try (PreparedStatement ps = conn.prepareStatement(bankSql)) {
-                    ps.setString(1, inv.getInvestorId());
-                    ps.setString(2, b.getAccountNumber());
-                    ps.setString(3, b.getBankName());
-                    ps.setString(4, b.getIfscCode());
-                    ps.setString(5, b.getAccountType());
-                    ps.setBoolean(6, b.isVerified());
-                    ps.executeUpdate();
+                if (inv.getAddress() != null) {
+                    Address a = inv.getAddress();
+                    try (PreparedStatement ps = conn.prepareStatement(addrSql)) {
+                        ps.setString(1, inv.getInvestorId());
+                        ps.setString(2, a.getStreet());
+                        ps.setString(3, a.getCity());
+                        ps.setString(4, a.getState());
+                        ps.setString(5, a.getPincode());
+                        ps.setString(6, a.getCountry() != null ? a.getCountry() : "India");
+                        ps.executeUpdate();
+                    }
                 }
-            }
 
-            if (inv.getNominee() != null) {
-                Nominee n = inv.getNominee();
-                try (PreparedStatement ps = conn.prepareStatement(nomSql)) {
-                    ps.setString(1, inv.getInvestorId());
-                    ps.setString(2, n.getName());
-                    ps.setString(3, n.getRelationship());
-                    setDateOrNull(ps, 4, n.getDateOfBirth());
-                    ps.setDouble(5, n.getSharePercentage());
-                    ps.executeUpdate();
+                if (inv.getBankAccount() != null) {
+                    BankAccount b = inv.getBankAccount();
+                    try (PreparedStatement ps = conn.prepareStatement(bankSql)) {
+                        ps.setString(1, inv.getInvestorId());
+                        ps.setString(2, b.getAccountNumber());
+                        ps.setString(3, b.getBankName());
+                        ps.setString(4, b.getIfscCode());
+                        ps.setString(5, b.getAccountType());
+                        ps.setBoolean(6, b.isVerified());
+                        ps.executeUpdate();
+                    }
                 }
-            }
 
-            if (inv.getRiskProfile() != null) {
-                saveRiskProfile(inv.getInvestorId(), inv.getRiskProfile());
+                if (inv.getNominee() != null) {
+                    Nominee n = inv.getNominee();
+                    try (PreparedStatement ps = conn.prepareStatement(nomSql)) {
+                        ps.setString(1, inv.getInvestorId());
+                        ps.setString(2, n.getName());
+                        ps.setString(3, n.getRelationship());
+                        setDateOrNull(ps, 4, n.getDateOfBirth());
+                        ps.setDouble(5, n.getSharePercentage());
+                        ps.executeUpdate();
+                    }
+                }
+
+                if (inv.getRiskProfile() != null) {
+                    saveRiskProfile(conn, inv.getInvestorId(), inv.getRiskProfile());
+                }
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
             }
-            return true;
         } catch (SQLException e) {
             System.err.println("DB error inserting investor: " + e.getMessage());
             return false;
@@ -174,22 +186,15 @@ public class DatabaseService {
     }
 
     public boolean saveRiskProfile(String investorId, RiskProfile rp) {
-        String deleteSql = "DELETE FROM risk_profiles WHERE investor_id = ?";
-        String insertSql = "INSERT INTO risk_profiles (profile_id, investor_id, risk_level, equity_percent, debt_percent, risk_score, assessment_date) VALUES (?,?,?,?,?,?,?)";
         try (Connection conn = DBConnection.getConnection()) {
-            try (PreparedStatement psDel = conn.prepareStatement(deleteSql)) {
-                psDel.setString(1, investorId);
-                psDel.executeUpdate();
-            }
-            try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
-                ps.setString(1, rp.getProfileId());
-                ps.setString(2, investorId);
-                ps.setString(3, rp.getRiskLevel().name());
-                ps.setInt(4, rp.getEquityPercent());
-                ps.setInt(5, rp.getDebtPercent());
-                ps.setInt(6, rp.getRiskScore());
-                setDateOrNull(ps, 7, rp.getAssessmentDate());
-                return ps.executeUpdate() > 0;
+            conn.setAutoCommit(false);
+            try {
+                boolean ok = saveRiskProfile(conn, investorId, rp);
+                conn.commit();
+                return ok;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
             }
         } catch (SQLException e) {
             System.err.println("DB error saving risk profile: " + e.getMessage());
@@ -197,18 +202,45 @@ public class DatabaseService {
         }
     }
 
+    private boolean saveRiskProfile(Connection conn, String investorId, RiskProfile rp) throws SQLException {
+        String deleteSql = "DELETE FROM risk_profiles WHERE investor_id = ?";
+        String insertSql = "INSERT INTO risk_profiles (profile_id, investor_id, risk_level, equity_percent, debt_percent, risk_score, assessment_date) VALUES (?,?,?,?,?,?,?)";
+        try (PreparedStatement psDel = conn.prepareStatement(deleteSql)) {
+            psDel.setString(1, investorId);
+            psDel.executeUpdate();
+        }
+        try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
+            ps.setString(1, rp.getProfileId());
+            ps.setString(2, investorId);
+            ps.setString(3, rp.getRiskLevel().name());
+            ps.setInt(4, rp.getEquityPercent());
+            ps.setInt(5, rp.getDebtPercent());
+            ps.setInt(6, rp.getRiskScore());
+            setDateOrNull(ps, 7, rp.getAssessmentDate());
+            return ps.executeUpdate() > 0;
+        }
+    }
+
     public boolean deleteInvestor(String investorId) {
         try (Connection conn = DBConnection.getConnection()) {
-            executeDeleteById(conn, "DELETE FROM capital_gains WHERE investor_id = ?", investorId);
-            executeDeleteById(conn, "DELETE FROM redemptions WHERE investor_id = ?", investorId);
-            executeDeleteById(conn, "DELETE FROM transactions WHERE investor_id = ?", investorId);
-            executeDeleteById(conn, "DELETE FROM sip_installments WHERE sip_id IN (SELECT sip_id FROM sips WHERE investor_id = ?)", investorId);
-            executeDeleteById(conn, "DELETE FROM sips WHERE investor_id = ?", investorId);
-            executeDeleteById(conn, "DELETE FROM risk_profiles WHERE investor_id = ?", investorId);
-            executeDeleteById(conn, "DELETE FROM nominees WHERE investor_id = ?", investorId);
-            executeDeleteById(conn, "DELETE FROM bank_accounts WHERE investor_id = ?", investorId);
-            executeDeleteById(conn, "DELETE FROM addresses WHERE investor_id = ?", investorId);
-            return executeDeleteById(conn, "DELETE FROM investors WHERE investor_id = ?", investorId) > 0;
+            conn.setAutoCommit(false);
+            try {
+                executeDeleteById(conn, "DELETE FROM capital_gains WHERE investor_id = ?", investorId);
+                executeDeleteById(conn, "DELETE FROM redemptions WHERE investor_id = ?", investorId);
+                executeDeleteById(conn, "DELETE FROM transactions WHERE investor_id = ?", investorId);
+                executeDeleteById(conn, "DELETE FROM sip_installments WHERE sip_id IN (SELECT sip_id FROM sips WHERE investor_id = ?)", investorId);
+                executeDeleteById(conn, "DELETE FROM sips WHERE investor_id = ?", investorId);
+                executeDeleteById(conn, "DELETE FROM risk_profiles WHERE investor_id = ?", investorId);
+                executeDeleteById(conn, "DELETE FROM nominees WHERE investor_id = ?", investorId);
+                executeDeleteById(conn, "DELETE FROM bank_accounts WHERE investor_id = ?", investorId);
+                executeDeleteById(conn, "DELETE FROM addresses WHERE investor_id = ?", investorId);
+                boolean deleted = executeDeleteById(conn, "DELETE FROM investors WHERE investor_id = ?", investorId) > 0;
+                conn.commit();
+                return deleted;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            }
         } catch (SQLException e) {
             System.err.println("DB error deleting investor: " + e.getMessage());
             return false;
@@ -309,22 +341,30 @@ public class DatabaseService {
 
     public boolean updateFundNAV(String fundId, double newNAV, NAVHistory navHist) {
         String updateSql = "UPDATE funds SET current_nav = ? WHERE fund_id = ?";
-        String histSql   = "INSERT INTO nav_history (nav_id, fund_id, nav_date, nav) VALUES (?,?,?,?)";
+        String histSql   = "INSERT INTO nav_history (nav_id, fund_id, nav_date, nav) VALUES (?,?,?,?) " +
+                           "ON DUPLICATE KEY UPDATE nav = VALUES(nav)";
 
         try (Connection conn = DBConnection.getConnection()) {
-            try (PreparedStatement ps = conn.prepareStatement(updateSql)) {
-                ps.setDouble(1, newNAV);
-                ps.setString(2, fundId);
-                ps.executeUpdate();
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement ps = conn.prepareStatement(updateSql)) {
+                    ps.setDouble(1, newNAV);
+                    ps.setString(2, fundId);
+                    ps.executeUpdate();
+                }
+                try (PreparedStatement ps = conn.prepareStatement(histSql)) {
+                    ps.setString(1, navHist.getNavId());
+                    ps.setString(2, navHist.getFundId());
+                    ps.setString(3, navHist.getDate());
+                    ps.setDouble(4, navHist.getNav());
+                    ps.executeUpdate();
+                }
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
             }
-            try (PreparedStatement ps = conn.prepareStatement(histSql)) {
-                ps.setString(1, navHist.getNavId());
-                ps.setString(2, navHist.getFundId());
-                ps.setString(3, navHist.getDate());
-                ps.setDouble(4, navHist.getNav());
-                ps.executeUpdate();
-            }
-            return true;
         } catch (SQLException e) {
             System.err.println("DB error updating NAV: " + e.getMessage());
             return false;
@@ -345,13 +385,21 @@ public class DatabaseService {
 
     public boolean deleteFund(String fundId) {
         try (Connection conn = DBConnection.getConnection()) {
-            executeDeleteById(conn, "DELETE FROM capital_gains WHERE fund_id = ?", fundId);
-            executeDeleteById(conn, "DELETE FROM redemptions WHERE fund_id = ?", fundId);
-            executeDeleteById(conn, "DELETE FROM transactions WHERE fund_id = ?", fundId);
-            executeDeleteById(conn, "DELETE FROM sip_installments WHERE sip_id IN (SELECT sip_id FROM sips WHERE fund_id = ?)", fundId);
-            executeDeleteById(conn, "DELETE FROM sips WHERE fund_id = ?", fundId);
-            executeDeleteById(conn, "DELETE FROM nav_history WHERE fund_id = ?", fundId);
-            return executeDeleteById(conn, "DELETE FROM funds WHERE fund_id = ?", fundId) > 0;
+            conn.setAutoCommit(false);
+            try {
+                executeDeleteById(conn, "DELETE FROM capital_gains WHERE fund_id = ?", fundId);
+                executeDeleteById(conn, "DELETE FROM redemptions WHERE fund_id = ?", fundId);
+                executeDeleteById(conn, "DELETE FROM transactions WHERE fund_id = ?", fundId);
+                executeDeleteById(conn, "DELETE FROM sip_installments WHERE sip_id IN (SELECT sip_id FROM sips WHERE fund_id = ?)", fundId);
+                executeDeleteById(conn, "DELETE FROM sips WHERE fund_id = ?", fundId);
+                executeDeleteById(conn, "DELETE FROM nav_history WHERE fund_id = ?", fundId);
+                boolean deleted = executeDeleteById(conn, "DELETE FROM funds WHERE fund_id = ?", fundId) > 0;
+                conn.commit();
+                return deleted;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            }
         } catch (SQLException e) {
             System.err.println("DB error deleting fund: " + e.getMessage());
             return false;
@@ -489,23 +537,19 @@ public class DatabaseService {
         String monthDate = (date != null && date.length() >= 7)
                 ? date.substring(0, 7) + "-01"
                 : new Date(System.currentTimeMillis()).toString().substring(0, 7) + "-01";
-        String deleteSql = "DELETE FROM sip_installments WHERE sip_id = ? AND installment_month = ?";
-        String insertSql = "INSERT INTO sip_installments (sip_id, installment_month, amount, nav, units, status) VALUES (?,?,?,?,?,'SUCCESS')";
+        String upsertSql = "INSERT INTO sip_installments (sip_id, installment_month, amount, nav, units, status, processed_at) " +
+                           "VALUES (?,?,?,?,?,'SUCCESS',CURRENT_TIMESTAMP) " +
+                           "ON DUPLICATE KEY UPDATE amount = VALUES(amount), nav = VALUES(nav), units = VALUES(units), " +
+                           "status = 'SUCCESS', processed_at = CURRENT_TIMESTAMP";
 
-        try (Connection conn = DBConnection.getConnection()) {
-            try (PreparedStatement psDel = conn.prepareStatement(deleteSql)) {
-                psDel.setString(1, sip.getSipId());
-                psDel.setString(2, monthDate);
-                psDel.executeUpdate();
-            }
-            try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
-                ps.setString(1, sip.getSipId());
-                ps.setString(2, monthDate);
-                ps.setDouble(3, sip.getMonthlyAmount());
-                ps.setDouble(4, nav);
-                ps.setDouble(5, units);
-                return ps.executeUpdate() > 0;
-            }
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(upsertSql)) {
+            ps.setString(1, sip.getSipId());
+            ps.setString(2, monthDate);
+            ps.setDouble(3, sip.getMonthlyAmount());
+            ps.setDouble(4, nav);
+            ps.setDouble(5, units);
+            return ps.executeUpdate() > 0;
         } catch (SQLException e) {
             System.err.println("DB error recording SIP installment: " + e.getMessage());
             return false;
@@ -514,9 +558,17 @@ public class DatabaseService {
 
     public boolean deleteSIP(String sipId) {
         try (Connection conn = DBConnection.getConnection()) {
-            executeDeleteById(conn, "DELETE FROM sip_installments WHERE sip_id = ?", sipId);
-            executeDeleteById(conn, "DELETE FROM transactions WHERE sip_id = ?", sipId);
-            return executeDeleteById(conn, "DELETE FROM sips WHERE sip_id = ?", sipId) > 0;
+            conn.setAutoCommit(false);
+            try {
+                executeDeleteById(conn, "DELETE FROM sip_installments WHERE sip_id = ?", sipId);
+                executeDeleteById(conn, "DELETE FROM transactions WHERE sip_id = ?", sipId);
+                boolean deleted = executeDeleteById(conn, "DELETE FROM sips WHERE sip_id = ?", sipId) > 0;
+                conn.commit();
+                return deleted;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            }
         } catch (SQLException e) {
             System.err.println("DB error deleting SIP: " + e.getMessage());
             return false;
@@ -658,8 +710,16 @@ public class DatabaseService {
 
     public boolean deleteRedemption(String redemptionId) {
         try (Connection conn = DBConnection.getConnection()) {
-            executeDeleteById(conn, "DELETE FROM capital_gains WHERE redemption_id = ?", redemptionId);
-            return executeDeleteById(conn, "DELETE FROM redemptions WHERE redemption_id = ?", redemptionId) > 0;
+            conn.setAutoCommit(false);
+            try {
+                executeDeleteById(conn, "DELETE FROM capital_gains WHERE redemption_id = ?", redemptionId);
+                boolean deleted = executeDeleteById(conn, "DELETE FROM redemptions WHERE redemption_id = ?", redemptionId) > 0;
+                conn.commit();
+                return deleted;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            }
         } catch (SQLException e) {
             System.err.println("DB error deleting redemption: " + e.getMessage());
             return false;
@@ -732,6 +792,214 @@ public class DatabaseService {
     }
 
     // ══════════════════════════════════════════════════════════════════
+    //  USER ACCOUNTS & ROLE-BASED ACCESS (SELECT, INSERT, UPDATE, DELETE)
+    // ══════════════════════════════════════════════════════════════════
+
+    public void ensureUserAccountsTable() {
+        String ddl = "CREATE TABLE IF NOT EXISTS user_accounts (" +
+                     "user_id VARCHAR(20) PRIMARY KEY, " +
+                     "username VARCHAR(50) NOT NULL UNIQUE, " +
+                     "password_hash VARCHAR(128) NOT NULL, " +
+                     "role ENUM('FUND_COMPANY', 'INVESTOR') NOT NULL, " +
+                     "investor_id VARCHAR(20) NULL, " +
+                     "company_name VARCHAR(100) NULL, " +
+                     "is_active BOOLEAN DEFAULT TRUE, " +
+                     "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                     "CONSTRAINT fk_user_investor FOREIGN KEY (investor_id) " +
+                     "REFERENCES investors(investor_id) ON DELETE CASCADE" +
+                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci";
+        String permDdl = "CREATE TABLE IF NOT EXISTS role_permissions (" +
+                         "role ENUM('FUND_COMPANY', 'INVESTOR') NOT NULL, " +
+                         "permission VARCHAR(64) NOT NULL, " +
+                         "PRIMARY KEY (role, permission)" +
+                         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci";
+        String auditDdl = "CREATE TABLE IF NOT EXISTS access_audit_logs (" +
+                          "log_id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                          "user_id VARCHAR(20) NULL, " +
+                          "username VARCHAR(50) NULL, " +
+                          "role ENUM('FUND_COMPANY', 'INVESTOR') NULL, " +
+                          "action VARCHAR(100) NOT NULL, " +
+                          "target_resource VARCHAR(100) NULL, " +
+                          "status ENUM('ALLOWED', 'DENIED') NOT NULL, " +
+                          "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP" +
+                          ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci";
+        try (Connection conn = DBConnection.getConnection();
+             Statement st = conn.createStatement()) {
+            st.execute(ddl);
+            st.execute(permDdl);
+            st.execute(auditDdl);
+        } catch (SQLException e) {
+            System.err.println("DB error ensuring RBAC tables: " + e.getMessage());
+        }
+    }
+
+    public void upsertRolePermission(UserRole role, Permission permission) {
+        String sql = "INSERT IGNORE INTO role_permissions (role, permission) VALUES (?, ?)";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, role.name());
+            ps.setString(2, permission.name());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            System.err.println("DB error saving role permission: " + e.getMessage());
+        }
+    }
+
+    public void updateInvestorPasswordHash(String investorId, String passwordHash) {
+        String sql = "UPDATE investors SET password_hash = ? WHERE investor_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, passwordHash);
+            ps.setString(2, investorId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            System.err.println("DB error updating investor password hash: " + e.getMessage());
+        }
+    }
+
+    public void insertAuditLog(String userId, String username, UserRole role,
+                               String action, String targetResource, String status) {
+        String sql = "INSERT INTO access_audit_logs (user_id, username, role, action, target_resource, status) " +
+                     "VALUES (?,?,?,?,?,?)";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (userId != null) ps.setString(1, userId); else ps.setNull(1, Types.VARCHAR);
+            if (username != null) ps.setString(2, username); else ps.setNull(2, Types.VARCHAR);
+            if (role != null) ps.setString(3, role.name()); else ps.setNull(3, Types.VARCHAR);
+            ps.setString(4, action);
+            if (targetResource != null) ps.setString(5, targetResource); else ps.setNull(5, Types.VARCHAR);
+            ps.setString(6, status);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            System.err.println("DB error writing audit log: " + e.getMessage());
+        }
+    }
+
+    public List<String> getRecentAuditLogs(int limit) {
+        List<String> logs = new ArrayList<>();
+        String sql = "SELECT log_id, COALESCE(username,'anonymous') AS uname, COALESCE(role,'NONE') AS urole, " +
+                     "action, COALESCE(target_resource,'-') AS target, status, created_at " +
+                     "FROM access_audit_logs ORDER BY log_id DESC LIMIT ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    logs.add(String.format("#%d [%s] %-10s | %-12s | %-22s | %-14s | %s",
+                            rs.getLong("log_id"),
+                            rs.getString("created_at"),
+                            rs.getString("uname"),
+                            rs.getString("urole"),
+                            rs.getString("action"),
+                            rs.getString("target"),
+                            rs.getString("status")));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("DB error fetching audit logs: " + e.getMessage());
+        }
+        return logs;
+    }
+
+    public UserAccount getUserByUsername(String username) {
+        String sql = "SELECT user_id, username, password_hash, role, investor_id, company_name, is_active, created_at " +
+                     "FROM user_accounts WHERE username = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, username);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return mapUserAccount(rs);
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("DB error fetching user: " + e.getMessage());
+        }
+        return null;
+    }
+
+    public List<UserAccount> getAllUsers() {
+        List<UserAccount> list = new ArrayList<>();
+        String sql = "SELECT user_id, username, password_hash, role, investor_id, company_name, is_active, created_at " +
+                     "FROM user_accounts ORDER BY user_id";
+        try (Connection conn = DBConnection.getConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(sql)) {
+            while (rs.next()) {
+                list.add(mapUserAccount(rs));
+            }
+        } catch (SQLException e) {
+            System.err.println("DB error fetching users: " + e.getMessage());
+        }
+        return list;
+    }
+
+    public boolean insertUserAccount(UserAccount user) {
+        String sql = "INSERT INTO user_accounts (user_id, username, password_hash, role, investor_id, company_name, is_active) " +
+                     "VALUES (?,?,?,?,?,?,?)";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, user.getUserId());
+            ps.setString(2, user.getUsername());
+            ps.setString(3, user.getPasswordHash());
+            ps.setString(4, user.getRole().name());
+            if (user.getInvestorId() != null && !user.getInvestorId().isBlank()) {
+                ps.setString(5, user.getInvestorId());
+            } else {
+                ps.setNull(5, Types.VARCHAR);
+            }
+            if (user.getCompanyName() != null && !user.getCompanyName().isBlank()) {
+                ps.setString(6, user.getCompanyName());
+            } else {
+                ps.setNull(6, Types.VARCHAR);
+            }
+            ps.setBoolean(7, user.isActive());
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            System.err.println("DB error inserting user account: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public boolean updateUserPasswordHash(String userId, String passwordHash) {
+        String sql = "UPDATE user_accounts SET password_hash = ? WHERE user_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, passwordHash);
+            ps.setString(2, userId);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            System.err.println("DB error updating password hash: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public boolean updateUserActive(String userId, boolean active) {
+        String sql = "UPDATE user_accounts SET is_active = ? WHERE user_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setBoolean(1, active);
+            ps.setString(2, userId);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            System.err.println("DB error updating user status: " + e.getMessage());
+            return false;
+        }
+    }
+
+    public boolean deleteUserAccount(String userId) {
+        String sql = "DELETE FROM user_accounts WHERE user_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, userId);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            System.err.println("DB error deleting user account: " + e.getMessage());
+            return false;
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════
     //  ID GENERATION (using Statement + executeQuery)
     // ══════════════════════════════════════════════════════════════════
 
@@ -742,27 +1010,33 @@ public class DatabaseService {
     public String nextRedemptionId() { return nextId("RED", "redemptions", "redemption_id"); }
     public String nextGainId()       { return nextId("CG", "capital_gains", "gain_id"); }
     public String nextNAVId()        { return nextId("NAV", "nav_history", "nav_id"); }
+    public String nextUserId()       { return nextId("USR", "user_accounts", "user_id"); }
 
     private String nextId(String prefix, String tableName, String idColumn) {
-        int max = 0;
-        String sql = "SELECT " + idColumn + " FROM " + tableName;
-        try (Connection conn = DBConnection.getConnection();
-             Statement st = conn.createStatement();
-             ResultSet rs = st.executeQuery(sql)) {
-            while (rs.next()) {
-                String id = rs.getString(1);
-                if (id != null && id.startsWith(prefix)) {
-                    try {
-                        int num = Integer.parseInt(id.substring(prefix.length()));
-                        if (num > max) max = num;
-                    } catch (NumberFormatException ignored) {
+        synchronized (idLock) {
+            int dbMax = 0;
+            String sql = "SELECT " + idColumn + " FROM " + tableName;
+            try (Connection conn = DBConnection.getConnection();
+                 Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery(sql)) {
+                while (rs.next()) {
+                    String id = rs.getString(1);
+                    if (id != null && id.startsWith(prefix)) {
+                        try {
+                            int num = Integer.parseInt(id.substring(prefix.length()));
+                            if (num > dbMax) dbMax = num;
+                        } catch (NumberFormatException ignored) {
+                        }
                     }
                 }
+            } catch (SQLException e) {
+                System.err.println("DB error generating next ID: " + e.getMessage());
             }
-        } catch (SQLException e) {
-            System.err.println("DB error generating next ID: " + e.getMessage());
+            int lastIssued = lastIssuedIds.getOrDefault(tableName, 0);
+            int next = Math.max(dbMax, lastIssued) + 1;
+            lastIssuedIds.put(tableName, next);
+            return String.format("%s%03d", prefix, next);
         }
-        return String.format("%s%03d", prefix, max + 1);
     }
 
     // ══════════════════════════════════════════════════════════════════
@@ -870,6 +1144,19 @@ public class DatabaseService {
         t.setTransactionDate(rs.getString("transaction_date"));
         t.setRemarks(nullSafe(rs.getString("remarks")));
         return t;
+    }
+
+    private UserAccount mapUserAccount(ResultSet rs) throws SQLException {
+        UserAccount u = new UserAccount();
+        u.setUserId(rs.getString("user_id"));
+        u.setUsername(rs.getString("username"));
+        u.setPasswordHash(rs.getString("password_hash"));
+        u.setRole(UserRole.valueOf(rs.getString("role")));
+        u.setInvestorId(rs.getString("investor_id"));
+        u.setCompanyName(rs.getString("company_name"));
+        u.setActive(rs.getBoolean("is_active"));
+        u.setCreatedAt(nullSafe(rs.getString("created_at")));
+        return u;
     }
 
     private int executeDeleteById(Connection conn, String sql, String id) throws SQLException {

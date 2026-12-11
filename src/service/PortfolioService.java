@@ -1,23 +1,40 @@
 package service;
 
 import db.DatabaseService;
+import enums.Permission;
 import model.Fund;
+import model.Investor;
 import model.Portfolio;
+
+import java.util.List;
 
 /**
  * PortfolioService — builds and displays portfolio snapshots from MySQL data.
  */
 public class PortfolioService {
 
-    private DatabaseService    db;
-    private TransactionService txnService;
+    private final DatabaseService    db;
+    private final TransactionService txnService;
+    private final AsyncTaskRunner    taskRunner;
+    private final AuthService        auth;
 
     public PortfolioService(DatabaseService db, TransactionService txnService) {
+        this(db, txnService, new AsyncTaskRunner(), new AuthService(db));
+    }
+
+    public PortfolioService(DatabaseService db, TransactionService txnService, AsyncTaskRunner taskRunner) {
+        this(db, txnService, taskRunner, new AuthService(db));
+    }
+
+    public PortfolioService(DatabaseService db, TransactionService txnService, AsyncTaskRunner taskRunner, AuthService auth) {
         this.db         = db;
         this.txnService = txnService;
+        this.taskRunner = taskRunner;
+        this.auth       = auth;
     }
 
     public Portfolio buildPortfolio(String investorId) {
+        auth.requireInvestorAccess(investorId);
         if (db.getInvestorById(investorId) == null)
             throw new IllegalArgumentException("Investor not found: " + investorId);
 
@@ -66,5 +83,29 @@ public class PortfolioService {
 
         System.out.printf("%n  Total Portfolio Value: ₹%,.2f%n", total);
         System.out.println("=======================================");
+    }
+
+    public void printAllPortfoliosConcurrently() {
+        auth.requirePermission(Permission.VIEW_ALL_REPORTS);
+        long start = System.currentTimeMillis();
+        List<Investor> investors = db.getAllInvestors();
+        List<AsyncTaskRunner.TaskResult<Investor, Portfolio>> results =
+                taskRunner.runAll(investors, inv -> buildPortfolio(inv.getInvestorId()));
+
+        System.out.println("\n  === FULL PORTFOLIO REPORT — ALL INVESTORS (PARALLEL) ===");
+        for (AsyncTaskRunner.TaskResult<Investor, Portfolio> res : results) {
+            if (res.isSuccess()) {
+                System.out.printf("  [%s | %dms]%n", res.threadName(), res.durationMs());
+                System.out.println("=======================================================");
+                System.out.println("  PORTFOLIO SNAPSHOT — Investor: " + res.input().getInvestorId());
+                System.out.println("=======================================================");
+                System.out.println(res.output());
+                System.out.println("=======================================================");
+            } else {
+                System.out.println("  Failed portfolio for " + res.input().getInvestorId() + ": " + res.error().getMessage());
+            }
+        }
+        System.out.printf("  Built %d portfolios concurrently in %d ms.%n",
+                investors.size(), System.currentTimeMillis() - start);
     }
 }

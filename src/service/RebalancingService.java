@@ -2,6 +2,7 @@ package service;
 
 import db.DatabaseService;
 import enums.FundType;
+import enums.Permission;
 import enums.RebalanceAction;
 import model.Fund;
 import model.Investor;
@@ -15,12 +16,24 @@ import java.util.List;
  */
 public class RebalancingService {
 
-    private DatabaseService    db;
-    private TransactionService txnService;
+    private final DatabaseService    db;
+    private final TransactionService txnService;
+    private final AsyncTaskRunner    taskRunner;
+    private final AuthService        auth;
 
     public RebalancingService(DatabaseService db, TransactionService txnService) {
+        this(db, txnService, new AsyncTaskRunner(), new AuthService(db));
+    }
+
+    public RebalancingService(DatabaseService db, TransactionService txnService, AsyncTaskRunner taskRunner) {
+        this(db, txnService, taskRunner, new AuthService(db));
+    }
+
+    public RebalancingService(DatabaseService db, TransactionService txnService, AsyncTaskRunner taskRunner, AuthService auth) {
         this.db         = db;
         this.txnService = txnService;
+        this.taskRunner = taskRunner;
+        this.auth       = auth;
     }
 
     public static class RebalanceSuggestion {
@@ -52,6 +65,7 @@ public class RebalancingService {
     }
 
     public List<RebalanceSuggestion> analysePortfolio(String investorId) {
+        auth.requireInvestorAccess(investorId);
         Investor investor = db.getInvestorById(investorId);
         if (investor == null)
             throw new IllegalArgumentException("Investor not found: " + investorId);
@@ -125,5 +139,29 @@ public class RebalancingService {
         System.out.println("=======================================================");
         for (RebalanceSuggestion s : suggestions) System.out.println(s);
         System.out.println("=======================================================");
+    }
+
+    public void printAllRebalanceReportsConcurrently() {
+        auth.requirePermission(Permission.VIEW_ALL_REPORTS);
+        long start = System.currentTimeMillis();
+        List<Investor> investors = db.getAllInvestors();
+        List<AsyncTaskRunner.TaskResult<Investor, List<RebalanceSuggestion>>> results =
+                taskRunner.runAll(investors, inv -> analysePortfolio(inv.getInvestorId()));
+
+        System.out.println("\n  === PORTFOLIO REBALANCING — ALL INVESTORS (PARALLEL) ===");
+        for (AsyncTaskRunner.TaskResult<Investor, List<RebalanceSuggestion>> res : results) {
+            if (res.isSuccess()) {
+                System.out.printf("  [%s | %dms]%n", res.threadName(), res.durationMs());
+                System.out.println("=======================================================");
+                System.out.println("  PORTFOLIO REBALANCING REPORT — Investor: " + res.input().getInvestorId());
+                System.out.println("=======================================================");
+                for (RebalanceSuggestion s : res.output()) System.out.println(s);
+                System.out.println("=======================================================");
+            } else {
+                System.out.println("  Skipped " + res.input().getInvestorId() + ": " + res.error().getMessage());
+            }
+        }
+        System.out.printf("  Analysed %d portfolios concurrently in %d ms.%n",
+                investors.size(), System.currentTimeMillis() - start);
     }
 }

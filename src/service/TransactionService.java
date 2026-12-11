@@ -1,6 +1,7 @@
 package service;
 
 import db.DatabaseService;
+import enums.Permission;
 import enums.TransactionType;
 import model.Transaction;
 
@@ -11,15 +12,22 @@ import java.util.List;
  */
 public class TransactionService {
 
-    private DatabaseService db;
+    private final DatabaseService db;
+    private final AuthService     auth;
 
     public TransactionService(DatabaseService db) {
-        this.db = db;
+        this(db, new AuthService(db));
+    }
+
+    public TransactionService(DatabaseService db, AuthService auth) {
+        this.db   = db;
+        this.auth = auth;
     }
 
     public Transaction recordTransaction(String investorId, String fundId, String sipId,
                                          TransactionType type, double amount,
                                          double nav, String date) {
+        auth.requireInvestorAccess(investorId);
         if (amount <= 0) throw new IllegalArgumentException("Amount must be positive.");
         if (nav <= 0)    throw new IllegalArgumentException("NAV must be positive.");
 
@@ -30,6 +38,7 @@ public class TransactionService {
     }
 
     public void deleteTransaction(String txnId) {
+        auth.requirePermission(Permission.MANAGE_ALL_INVESTORS);
         if (db.deleteTransaction(txnId)) {
             System.out.println("Transaction deleted from MySQL: " + txnId);
         } else {
@@ -38,25 +47,30 @@ public class TransactionService {
     }
 
     public List<Transaction> getTransactionsByInvestor(String investorId) {
+        auth.requireInvestorAccess(investorId);
         return db.getTransactionsByInvestor(investorId);
     }
 
     public List<Transaction> getTransactionsByFund(String fundId) {
+        auth.requirePermission(Permission.MANAGE_FUNDS);
         return db.getTransactionsByFund(fundId);
     }
 
     public List<Transaction> getBuyTransactions(String investorId, String fundId) {
+        auth.requireInvestorAccess(investorId);
         return db.getTransactionsByInvestor(investorId).stream()
                  .filter(t -> t.getFundId().equals(fundId) && t.getType() == TransactionType.BUY)
                  .toList();
     }
 
     public double getTotalInvested(String investorId, String fundId) {
+        auth.requireInvestorAccess(investorId);
         return getBuyTransactions(investorId, fundId)
                .stream().mapToDouble(Transaction::getAmount).sum();
     }
 
     public double getTotalUnitsHeld(String investorId, String fundId) {
+        auth.requireInvestorAccess(investorId);
         List<Transaction> txns = db.getTransactionsByInvestor(investorId);
         double bought = txns.stream()
                 .filter(t -> t.getFundId().equals(fundId) && t.getType() == TransactionType.BUY)

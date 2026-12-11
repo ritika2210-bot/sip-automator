@@ -1,6 +1,7 @@
 package service;
 
 import db.DatabaseService;
+import enums.Permission;
 import enums.TaxCategory;
 import enums.TransactionType;
 import model.CapitalGain;
@@ -15,21 +16,29 @@ import java.util.List;
  */
 public class RedemptionService {
 
-    private DatabaseService    db;
-    private TransactionService txnService;
+    private final DatabaseService    db;
+    private final TransactionService txnService;
+    private final AuthService        auth;
 
     public RedemptionService(DatabaseService db, TransactionService txnService) {
+        this(db, txnService, new AuthService(db));
+    }
+
+    public RedemptionService(DatabaseService db, TransactionService txnService, AuthService auth) {
         this.db         = db;
         this.txnService = txnService;
+        this.auth       = auth;
     }
 
     public Redemption redeemByUnits(String investorId, String fundId,
                                     double units, String date) {
+        auth.requireInvestorAccess(investorId);
         return processRedemption(investorId, fundId, units, 0, date);
     }
 
     public Redemption redeemByAmount(String investorId, String fundId,
                                      double amount, String date) {
+        auth.requireInvestorAccess(investorId);
         return processRedemption(investorId, fundId, 0, amount, date);
     }
 
@@ -118,10 +127,12 @@ public class RedemptionService {
     }
 
     public List<Redemption> getRedemptionsByInvestor(String investorId) {
+        auth.requireInvestorAccess(investorId);
         return db.getRedemptionsByInvestor(investorId);
     }
 
     public void deleteRedemption(String redemptionId) {
+        auth.requirePermission(Permission.MANAGE_ALL_INVESTORS);
         if (db.deleteRedemption(redemptionId)) {
             System.out.println("Redemption deleted from MySQL: " + redemptionId);
         } else {
